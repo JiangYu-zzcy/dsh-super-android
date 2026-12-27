@@ -5,6 +5,12 @@ import {
   elementAtPoint, formatReference, parseForeground, shortRole, formatElement,
 } from '../src/snapshot.js';
 import { findShortcut, buildIntentCommand, parseAmStart } from '../src/shortcuts.js';
+import { RecipeStore, renderRecipeSteps } from '../src/recipes.js';
+import { AndroidHub } from '../src/hub.js';
+import { DeviceQueue } from '../src/queue.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const XML = [
   '<hierarchy rotation="0">',
@@ -140,4 +146,86 @@ test('quick jump command building and am start parsing', () => {
   assert.equal(parsed.ok, true);
   const bad = parseAmStart('Error: Activity not started, unable to resolve Intent');
   assert.equal(bad.ok, false);
+});
+
+test('recipes persist across store instances, render placeholders and validate overwrite', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsa-recipes-'));
+  const file = join(dir, 'recipes.json');
+  try {
+    const store = new RecipeStore({ file });
+    const steps = [
+      { op: 'tap', text: '新建工单' },
+      { op: 'text', ref: 'e5', text: '{{title}}' },
+      { op: 'tap', text: '{{category}}' },
+      { op: 'multiswipe', fingers: 3, direction: 'down', durationMs: 200 },
+    ];
+    const saved = store.save('weekly-order', { description: 'create a work order', steps });
+    assert.equal(saved.stepCount, 4);
+    assert.equal(saved.updated, false);
+    assert.deepEqual(store.list().map((r) => r.name), ['weekly-order']);
+    assert.throws(() => store.save('weekly-order', { steps }), /already exists/);
+    assert.equal(store.save('weekly-order', { steps, overwrite: true }).updated, true);
+    assert.throws(() => store.save('bad name', { steps }), /recipe name/);
+    assert.throws(() => store.save('empty', { steps: [] }), /non-empty/);
+    assert.throws(() => store.save('bad-step', { steps: [{ text: 'x' }] }), /op/);
+    const reopened = new RecipeStore({ file });
+    const rec = reopened.get('weekly-order');
+    assert.equal(rec.description, 'create a work order');
+    const rendered = renderRecipeSteps(rec.steps, { title: 'Weekly Sync', category: '工作' });
+    assert.equal(rendered[1].text, 'Weekly Sync');
+    assert.equal(rendered[2].text, '工作');
+    assert.equal(rendered[0].text, '新建工单');
+    assert.throws(() => renderRecipeSteps(rec.steps, { title: 'x' }), /missing recipe variables: category/);
+    assert.throws(() => reopened.get('missing'), /not found/);
+    reopened.remove('weekly-order');
+    assert.equal(reopened.list().length, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('device queue serializes concurrent callers FIFO across two hub instances and reports wait/ahead', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsa-queue-'));
+  try {
+    const q1 = new DeviceQueue({ root: dir, instanceId: 'hub-one' });
+    const q2 = new DeviceQueue({ root: dir, instanceId: 'hub-two' });
+    const hub1 = Object.create(AndroidHub.prototype); hub1.deviceQueue = q1;
+    const hub2 = Object.create(AndroidHub.prototype); hub2.deviceQueue = q2;
+    const events = [];
+    const job = (hub, name, ms) => hub.serialized('S1', name, async () => { events.push('start:' + name); await new Promise((r) => setTimeout(r, ms)); events.push('end:' + name); return name; }, undefined, { owner: 'sess-' + name });
+    const p1 = job(hub1, 'a', 80);
+    await new Promise((r) => setTimeout(r, 20));
+    const p2 = job(hub2, 'b', 10);
+    await new Promise((r) => setTimeout(r, 20));
+    const p3 = job(hub1, 'c', 10);
+    const info = q2.info('S1');
+    assert.equal(info.waiting, 2);
+    assert.equal(info.active.label, 'a');
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    assert.deepEqual(events, ['start:a', 'end:a', 'start:b', 'end:b', 'start:c', 'end:c']);
+    assert.equal(r1.value, 'a');
+    assert.ok(r2.waitedMs >= 40);
+    assert.ok(r2.ahead >= 1);
+    assert.ok(r3.ahead >= 2);
+    assert.equal(q1.info('S1').active, null);
+    assert.equal(q1.info('S1').waiting, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('queued callers can abort while waiting without blocking later callers', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsa-queue-abort-'));
+  try {
+    const q = new DeviceQueue({ root: dir, instanceId: 'hub-x' });
+    const hub = Object.create(AndroidHub.prototype); hub.deviceQueue = q;
+    const ran = [];
+    const p1 = hub.serialized('S2', 'first', async () => { ran.push('first'); await new Promise((r) => setTimeout(r, 80)); return 1; });
+    const ac = new AbortController();
+    const p2 = hub.serialized('S2', 'cancelled', async () => { ran.push('cancelled'); return 2; }, ac.signal);
+    const p3 = hub.serialized('S2', 'third', async () => { ran.push('third'); return 3; });
+    await new Promise((r) => setTimeout(r, 15));
+    ac.abort();
+    await assert.rejects(p2, /取消/);
+    const [r1, r3] = await Promise.all([p1, p3]);
+    assert.equal(r1.value, 1);
+    assert.equal(r3.value, 3);
+    assert.deepEqual(ran, ['first', 'third']);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

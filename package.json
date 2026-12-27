@@ -1,6 +1,6 @@
 {
   "name": "dsh-super-android",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "DSH 超级 Android 操作助手：原生右侧栏里的 Android 工作台，高帧率 scrcpy 投屏、组件一键引用、省 token 的 AI 操作与验证、快捷跳转、无线 ADB、日志与性能检测。",
   "license": "MIT",
   "author": "JiangYu-zzcy",
@@ -40,7 +40,8 @@
     "icon.svg",
     "assets",
     "README.md",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "skills"
   ],
   "publishConfig": {
     "registry": "https://registry.npmjs.org"

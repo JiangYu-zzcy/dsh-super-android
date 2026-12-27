@@ -473,6 +473,54 @@ export class ScrcpySession {
     this.injectTouch(x2, y2, ACTION_UP);
   }
 
+/**
+   * Generic single/multi-finger gesture in stream coordinates.
+   * fingers: [{ points: [[x, y], ...] }, ...] — each finger follows its polyline over durationMs after holdMs.
+   * Single-point paths stay pressed for holdMs (+ durationMs) which gives taps and long presses.
+   */
+  async injectGesture(fingers, options = {}) {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const list = (Array.isArray(fingers) ? fingers : [])
+      .filter((f) => f && Array.isArray(f.points) && f.points.length > 0)
+      .slice(0, 5)
+      .map((f) => ({ points: f.points.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0]) }));
+    if (list.length === 0) throw new Error('gesture requires at least one finger path with points');
+    const durationMs = Math.max(0, Math.min(4500, Math.round(Number(options.durationMs ?? 300) || 0)));
+    const holdMs = Math.max(0, Math.min(4500, Math.round(Number(options.holdMs ?? 0) || 0)));
+    const steps = durationMs > 0 ? Math.max(2, Math.min(90, Math.round(durationMs / 16))) : 0;
+    const interval = steps > 0 ? Math.max(4, Math.round(durationMs / steps)) : 0;
+    const posAt = (points, t) => {
+      if (points.length === 1) return points[0];
+      const segs = points.length - 1;
+      const f = Math.max(0, Math.min(1, t)) * segs;
+      const i = Math.min(segs - 1, Math.floor(f));
+      const u = f - i;
+      return [points[i][0] + (points[i + 1][0] - points[i][0]) * u, points[i][1] + (points[i + 1][1] - points[i][1]) * u];
+    };
+    for (let k = 0; k < list.length; k++) {
+      const p = posAt(list[k].points, 0);
+      this.injectTouchFor(k, p[0], p[1], ACTION_DOWN);
+      if (list.length > 1) await sleep(12);
+    }
+    if (holdMs > 0) await sleep(holdMs);
+    if (steps > 0) {
+      for (let i = 1; i <= steps; i++) {
+        await sleep(interval);
+        const t = i / steps;
+        for (let k = 0; k < list.length; k++) {
+          const p = posAt(list[k].points, t);
+          this.injectTouchFor(k, p[0], p[1], ACTION_MOVE);
+        }
+      }
+    }
+    await sleep(18);
+    for (let k = list.length - 1; k >= 0; k--) {
+      const p = posAt(list[k].points, 1);
+      this.injectTouchFor(k, p[0], p[1], ACTION_UP);
+      if (list.length > 1) await sleep(12);
+    }
+  }
+
   injectKey(action, keycode, metaState = 0, repeat = 0) {
     const b = Buffer.alloc(14);
     b.writeUInt8(0, 0);

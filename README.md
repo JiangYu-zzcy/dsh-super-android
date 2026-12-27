@@ -67,7 +67,7 @@ dsh plugin --profile desktop add "<克隆下来的 dsh-super-android 目录>"
 也可以直接安装 GitHub Release 里的 tarball：
 
 ```sh
-dsh plugin --profile desktop add "https://github.com/JiangYu-zzcy/dsh-super-android/releases/download/v0.1.0/dsh-super-android-0.1.0.tgz"
+dsh plugin --profile desktop add "https://github.com/JiangYu-zzcy/dsh-super-android/releases/download/v0.2.0/dsh-super-android-0.2.0.tgz"
 ```
 
 （尚未发布到 npm；发布后可直接 `dsh plugin --profile desktop add dsh-super-android`。）
@@ -78,15 +78,24 @@ dsh plugin --profile desktop add "https://github.com/JiangYu-zzcy/dsh-super-andr
 - 手机：开启开发者选项和 USB 调试（小米系额外打开“USB 调试（安全设置）”），USB 连接并授权，或 Android 11+ 无线调试。`adb devices` 能看到设备即可。
 - 本插件已自带 `assets/scrcpy-server-v3.3.4` 和 `assets/ADBKeyboard.apk`。
 
-验证安装：插件列表里 `include:dsh-super-android` 为 `active`，工具里出现 8 个 `android_*`；DSH 会话右上角点 **Android**（或右侧栏「Android 操作助手」）。
+验证安装：插件列表里 `include:dsh-super-android` 为 `active`，工具里出现 9 个 `android_*`（含 `android_recipe`）；新会话技能目录里有 `android-ui-operator`。DSH 会话右上角点 **Android**（或右侧栏「Android 操作助手」）。
 
 ## 用法
 
 - **投屏** 页：选设备 → 看画面/点按/滚轮/输入/返回/主页等；「选取组件」后悬停高亮、点击把短引用芯片插入输入框。
-- **AI 工具**：`android_observe`（紧凑快照）、`android_do`（批量 tap/text/key/swipe/scroll/pinch/zoom/wait/assert/open/sleep）、`android_open`、`android_ref`、`android_device`、`android_logcat`、`android_dev`、`android_perf`。
+- **AI 工具**（9 个）：`android_observe`（紧凑快照）、`android_do`（批量 tap/text/key/swipe/scroll/fling/longpress/doubletap/drag/path/pinch/rotate/multitap/multiswipe/gesture/wait/assert/open/sleep）、`android_recipe`（保存/列出/运行跨对话流程）、`android_open`、`android_ref`、`android_device`、`android_logcat`、`android_dev`、`android_perf`。
 - **暂停/接管**：AI 操作时手机画框出现流光，投屏下方出现暂停/继续/停止；你手动触摸手机或操作面板时 AI 自动暂停。
 - **日志 / 组件 / 性能 / 设置** 四个页签；设置写入 `~/.dsh/dsh-super-android/config.json`。
 
+## 0.2.0：批量优先、手势、recipe 与多会话排队
+
+- **新对话自动带上操作规范**：插件启动时通过 DSH `skills.register`（bundled，provider `dsh-super-android`）注册内置 skill `android-ui-operator`（`skills/android-ui-operator/SKILL.md`）。新会话的技能目录会直接显示它，模型按“先 `android_observe` 一次 → 把整段流程放进一次 `android_do`”执行，并知道手势、recipe 与排队规则。工具描述和 `observe` 输出里也加了同样的批量提示。
+- **批内快照复用，步骤更快**：批量里的 ref / text 优先从最近快照定位（包括批次内已标记 stale 的快照），只有找不到、歧义或显式 `wait`/`assert` 才重新 `uiautomator dump`；批量末尾若已有新鲜的 `wait` 快照也直接复用。同一段 12 步 recipe（打开 App → 新建工单 → 填标题/分类/优先级/数量/备注 → 提交 → 等结果）真机从 **34.3 s 降到 12.7 s（−63%）**，单步 tap 从 2.6–3.5 s 降到约 0.3–0.4 s；剩余主要是 3 次必要的 uiautomator 抓屏（每次约 2–3 s）。
+- **手势**：`android_do` 在 tap/text/key/swipe/scroll/pinch/wait/assert/open/sleep 之外新增 `longpress`（长按）、`doubletap`（双击）、`fling`（快滑/惯性）、`drag`（按住→拖动→松开，支持终点 ref/text/id 或 x2/y2）、`path`（折线路径）、`rotate`（双指旋转，角度/中心/半径）、`multitap`（2–5 指点击）、`multiswipe`（2–5 指并行滑动，如三指下滑）、`gesture`（任意 1–5 指轨迹 `paths`）。单指基础手势走 adb；拖拽、路径、多指与旋转走 scrcpy 多点触控通道（`ScrcpySession.injectGesture`，按需自动启动投屏会话）。
+- **跨对话复用流程的 recipe**：新工具 `android_recipe`，支持 `list` / `get` / `save` / `delete` / `run`。步骤沿用 `android_do` 的 schema，字符串可写 `{{title}}` 占位符，`run` 时用 `vars` 填充并整段批量执行；保存在 `~/.dsh/dsh-super-android/recipes.json`，新对话可用 `list` 发现、`run` 直接执行。
+- **多会话排队**：同一台设备的工具操作进入文件级 FIFO 队列（`~/.dsh/dsh-super-android/queues/<device>/`，ticket + 1.5 s 心跳，崩溃或卡死后 8 s 自动清理）。不同会话、不同 DSH 进程同时操作同一设备时不会交错；等待方工具输出会显示“排队等待 x.x s（前面还有 n 个操作）”，面板状态条显示排队数量，`android_device action=list` 也会列出当前队列。实测两个独立子代理会话同时操作同一台手机：B 先执行（5.36 s），A 排队等待 4.7 s 后执行（5.04 s）。
+
+（上面端到端双对照是 0.1.0 的数据；0.2.0 的批内快照复用让同类批量步骤明显更快。）
 ## 面板演示（早期单页版测试台录制）
 
 ![整体演示](docs/media/demo-operation.gif)
@@ -99,11 +108,16 @@ dsh plugin --profile desktop add "https://github.com/JiangYu-zzcy/dsh-super-andr
 
 ## 测试结果
 
-单元测试：`node --test tests/unit.test.mjs tests/upgrade.test.mjs` → **20 / 20 通过**（配置归一化、性能解析、触摸监听辅助、快照解析/定位/重定位/旋转/引用文本等）。
+单元测试：`node --test tests/unit.test.mjs tests/upgrade.test.mjs` → **23 / 23 通过**（配置归一化、性能解析、触摸监听辅助、快照解析/定位/重定位/旋转/引用文本、recipe 持久化/占位符渲染、跨实例 FIFO 队列与排队取消等）。
 
 真机验证（上述设备，部分在早期单页版测试台上完成）：
 
 - 端到端双对照两次均成功：无插件 18 次模型调用 / 90.5 s，用插件 10 次 / 60.5 s（见上方实测）；
+- 批内快照复用优化后，同一 12 步 recipe 真机从 34.3 s 降到 12.7 s（单步 tap 从 2.6–3.5 s 降到约 0.3–0.4 s）；
+- 手势真机：`longpress` / `doubletap` / `fling` / `scroll` 4/4；`drag` / `path` / `pinch` / `rotate` / `multitap` / `multiswipe` / `gesture` 7/7；
+- `android_recipe` 保存 / 列出 / 读取 / 带占位符运行 / 删除全流程通过（12/12 步成功）；
+- 跨会话 FIFO 队列：两个独立子代理会话同时操作，B 先执行（5.36 s），A 排队等待 4.7 s 后执行（5.04 s），A 输出带排队提示；
+- 内置 skill `android-ui-operator` 已在新会话技能目录中注册，可通过 skill 工具加载；
 - 投屏 H.264/WebCodecs 正常，动态画面约 27–30 fps（静态页面 0 fps 是无新帧，不是卡住）；
 - 单页版测试台录制脚本 10/10 步成功（17.65 s），中文输入“测试”筛选 5 条；
 - 双指缩放 `pinch in` 成功（1682 ms，收到 `cursor:zoom` 与 `pinch` 事件）；
@@ -121,6 +135,9 @@ dsh plugin --profile desktop add "https://github.com/JiangYu-zzcy/dsh-super-andr
 - 非 ASCII 文字需要投屏运行（剪贴板粘贴）或 ADBKeyboard；调用栈需要 root 或可调试 App。
 - 性能指标依赖厂商 sysfs/dumpsys 字段（gfxinfo、kgsl gpubusy、thermalservice 等），部分机型会缺项。
 - 端到端试验是单设备单次测量，token 取会话日志 usage（含缓存读取），不等于计费金额；任务规模、模型和提示词变化后数字会变。
+- 批内快照复用以速度为优先：如果屏幕在步骤间大幅变化，旧的 ref/text 可能按旧快照定位；请用 `wait`/`assert` 或重新 `android_observe`。`wait`/`assert` 仍会现场 dump，单次约 2–3 s。
+- 队列在同一用户下的 DSH 会话/进程间通过 `~/.dsh/dsh-super-android/queues/` 协调；不同用户或不同机器不共享；持有进程崩溃后 ticket 最多约 8 s 自动清理。
+- 多指/旋转/路径手势依赖 scrcpy 控制通道（首次使用会启动投屏会话）；设备不支持或 scrcpy 起不来时会报错。
 
 ## 参考
 
@@ -135,7 +152,8 @@ dsh plugin --profile desktop add "https://github.com/JiangYu-zzcy/dsh-super-andr
 ## 目录
 
 - `index.js` / `client.js`：Host 入口与侧栏面板（纯 JS，`window.__ModuleLoader__`）。
-- `src/`：`hub.js`（设备、快照、控制门、拾取注册表）、`routes.js`（HTTP/SSE/投屏流）、`tools.js`（8 个工具）、`scrcpy.js`、`snapshot.js`、`perfmon.js`、`touchwatch.js`、`config.js` 等。
+- `src/`：`hub.js`（设备、快照、控制门、拾取注册表、新手势）、`routes.js`（HTTP/SSE/投屏流）、`tools.js`（9 个工具）、`queue.js`（跨会话文件 FIFO 队列）、`recipes.js`（跨对话 recipe 存储/占位符渲染）、`scrcpy.js`（含 `injectGesture` 多点手势注入）、`snapshot.js`、`perfmon.js`、`touchwatch.js`、`config.js` 等。
+- `skills/android-ui-operator/SKILL.md`：随插件注册的内置操作 skill。
 - `docs/`：`DETAIL.md` 实现细节；`media/` 演示 GIF、端到端对比图与组件基准图；`benchmarks.json` 组件基准原始数据；`trials/` 端到端对照试验的提示词、逐次过程和汇总。
 - `demo-app/`：演示用测试台（多页面工单，纯 Java，无 Gradle 依赖）；`scripts/bench.mjs` 组件基准脚本；`scripts/session-stats.mjs` 会话用量统计脚本；`scripts/smoke-*.mjs` 真机冒烟脚本；`tests/` 单元测试。
 - `.gitignore` 是白名单式：默认忽略全部，只放行仓库文件；`package.json` 的 `files` 是 npm 发布白名单（tests/scripts/demo-app 不进包）。

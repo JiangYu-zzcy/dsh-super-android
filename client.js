@@ -802,7 +802,26 @@ window.__ModuleLoader__.load({
             setTyping(false); setDrag(null);
             setZoomDir(a.direction === 'out' ? 'out' : 'in');
             if (rippleList.length === 0 && cfg.ripples) { /* badge animation carries the zoom state */ }
-            laterMode('zoom', (Number(a.durationMs) || 360) + 1050);
+            laterMode('zoom', (Number(a.durationMs) || 360) + 1050);          } else if (a.kind === 'longpress') {
+            st.x = a.x; st.y = a.y; st.toX = a.x; st.toY = a.y; st.moving = false;
+            setAnimSeq(function (x) { return x + 1; });
+            setPressing(true); setPressSeq(function (x) { return x + 1; });
+            if (pressTimer.current) clearTimeout(pressTimer.current);
+            pressTimer.current = setTimeout(function () { setPressing(false); }, Math.max(320, Number(a.durationMs) || 650));
+          } else if (a.kind === 'gesture') {
+            if (Array.isArray(a.paths) && a.paths.length && a.paths[0].length) {
+              const path = a.paths[0]; const first = path[0]; const last = path[path.length - 1];
+              st.moving = false; st.x = first[0]; st.y = first[1]; st.toX = last[0]; st.toY = last[1];
+              const dur = Math.max(60, Number(a.durationMs) || 350);
+              st.swipe = { x1: first[0], y1: first[1], x2: last[0], y2: last[1], t0: now, dur: dur };
+              setAnimSeq(function (x) { return x + 1; });
+              setDrag({ x1: first[0], y1: first[1], x2: last[0], y2: last[1] });
+              if (dragTimer.current) clearTimeout(dragTimer.current);
+              dragTimer.current = setTimeout(function () { setDrag(null); }, dur + 80);
+            }
+          } else if (a.kind === 'rotate') {
+            setTyping(false); setDrag(null); setZoomDir('in');
+            laterMode('zoom', (Number(a.durationMs) || 500) + 1050);
           } else if (a.kind === 'type') {
             if (modeTimer.current) clearTimeout(modeTimer.current);
             setMode('text'); setTyping(true);
@@ -1106,6 +1125,7 @@ window.__ModuleLoader__.load({
 
       const ctrl = control || { paused: false, busy: 0, currentStep: '', touchWatch: 'off', reason: '' };
       const busy = Number(ctrl.busy) > 0; const paused = Boolean(ctrl.paused);
+      const queued = ctrl.queue ? Number(ctrl.queue.waiting) || 0 : 0;
       const reasonText = ctrl.reason === 'touch' ? t('pausedTouch') : ctrl.reason === 'panel' ? t('pausedPanel') : t('pausedUser');
       const watchText = ctrl.touchWatch === 'listening' ? t('touchWatchOn') : ctrl.touchWatch === 'starting' ? t('touchWatchStarting') : ctrl.touchWatch === 'unsupported' ? t('touchWatchUnsupported') : t('touchWatchOff');
 
@@ -1167,11 +1187,11 @@ window.__ModuleLoader__.load({
         h('div', null, h(Btn, { small: true, disabled: kbBusy, onClick: installKb }, h(KeyboardIcon, { size: 12 }), kbBusy ? t('kbInstalling') : t('kbInstall'))),
         kbMsg ? h('div', { className: 'dsa-wmsg', style: { marginTop: 0 } }, kbMsg) : null) : null;
 
-      const aibar = (!busy && !paused) ? null : h('div', { className: 'dsa-aibar' },
+      const aibar = (!busy && !paused && !queued) ? null : h('div', { className: 'dsa-aibar' },
         h('span', { className: cx('dsa-sdot', paused ? 'paused' : (busy ? 'working' : '')) }),
         h('div', { className: 'dsa-aitext' },
           h('div', { className: 'dsa-aititle' }, paused ? t('aiPaused') : (busy ? t('aiWorking') : t('aiIdle'))),
-          h('div', { className: 'dsa-aisub' }, paused ? reasonText : (busy ? (ctrl.currentStep || '…') : watchText))),
+          h('div', { className: 'dsa-aisub' }, (paused ? reasonText : (busy ? (ctrl.currentStep || '…') : watchText)) + (queued ? ' · 排队 ' + queued : ''))),
         h('div', { className: 'dsa-aiactions' },
           paused
             ? [h(Btn, { key: 'r', small: true, variant: 'primary', onClick: function () { onControl('resume'); } }, h(PlayIcon, { size: 11 }), t('aiResume')), h(Btn, { key: 's', small: true, variant: 'danger', onClick: function () { onControl('stop'); } }, t('aiStop'))]

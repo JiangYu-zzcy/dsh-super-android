@@ -18,6 +18,7 @@ import { ConfigStore, DATA_DIR } from './config.js';
 import { join } from 'node:path';
 import { PerfMonitor } from './perfmon.js';
 import { UserTouchWatcher } from './touchwatch.js';
+import { DeviceQueue } from './queue.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -27,6 +28,23 @@ function controlError(code, message) {
   e.code = code;
   e.control = true;
   return e;
+}
+
+const clampNum = (v, min, max, fallback) => { const n = Number(v); return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback; };
+
+/** Validate [[x, y], ...] physical-pixel points. */
+function normalizePointsList(raw, label = 'points', minPoints = 1) {
+  if (!Array.isArray(raw) || raw.length < minPoints) throw new Error(label + ' must be an array of at least ' + minPoints + ' [x, y] point(s) in physical pixels');
+  if (raw.length > 80) throw new Error(label + ' supports at most 80 points');
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const p = raw[i];
+    const x = Array.isArray(p) ? Number(p[0]) : (p && typeof p === 'object' ? Number(p.x) : NaN);
+    const y = Array.isArray(p) ? Number(p[1]) : (p && typeof p === 'object' ? Number(p.y) : NaN);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error(label + '[' + i + '] must be [x, y] in physical pixels');
+    out.push([x, y]);
+  }
+  return out;
 }
 
 const KEYCODES = {
@@ -70,6 +88,7 @@ export class AndroidHub {
     this.listeners = new Set();
     this.eventSeq = 0;
     this.instanceId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+    this.deviceQueue = new DeviceQueue({ instanceId: this.instanceId, log: this.log, onChange: (serial) => this.emitQueue(serial) });
     this.cursors = new Map();
     this.refreshPending = new Set();
     this.dumping = new Map();
@@ -80,6 +99,20 @@ export class AndroidHub {
     this.offConfig = this.store.subscribe((next) => this.onConfigChange(next));
   }
 
+  // ---------- per-device operation queue (FIFO across sessions and processes) ----------
+
+  /** Serializable per-device queue shared by every hub instance in every session/process. */
+  serialized(serial, label, fn, signal, meta = {}) {
+    return this.deviceQueue.run(serial, label, fn, signal, meta);
+  }
+
+  queueInfo(serial) {
+    return this.deviceQueue.info(serial);
+  }
+
+  emitQueue(serial) {
+    try { this.emitControl(serial); } catch {}
+  }
   // ---------- settings ----------
 
   onConfigChange(next) {
@@ -205,6 +238,7 @@ export class AndroidHub {
       serial, paused: c.paused, reason: c.reason, pausedBy: c.pausedBy, busy: c.busy, activeOps: c.busy,
       currentStep: c.currentStep, lastTouch: c.lastTouch, stopEpoch: c.stopEpoch, touchWatch: w ? w.status : 'off',
       hasMotionViewer: this.hasMotionViewer(serial),
+      queue: this.queueInfo(serial),
     };
   }
 
@@ -634,32 +668,36 @@ export class AndroidHub {
     if (locator.ref !== undefined && locator.ref !== null && locator.ref !== '') {
       const pickMatch = /^@?(?:android:)?(p\d+)$/i.exec(String(locator.ref).trim());
       if (pickMatch && this.picks.has(pickMatch[1])) return this.resolvePickLocator(serial, pickMatch[1], signal);
-    }
-    if (locator.ref !== undefined && locator.ref !== null && locator.ref !== '') {
       const ref = String(locator.ref).replace(/^@/, '');
-      if (current && !current.stale) {
+      if (current) {
         const el = current.byRef.get(ref);
-        if (!el) throw new Error('unknown ref ' + ref + '; call android_observe to get current refs');
-        if (!el.enabled) throw new Error(ref + ' is disabled: ' + formatElement(el));
-        return { element: el, snapshot: current, ref };
+        if (el && el.enabled) return { element: el, snapshot: current, ref, remapped: false };
+        if (el) throw new Error(ref + ' is disabled: ' + formatElement(el));
+        throw new Error((current.stale ? 'ref ' + ref + ' belongs to an expired snapshot' : 'unknown ref ' + ref) + '; call android_observe');
       }
-      const old = current?.byRef?.get(ref);
-      if (!old) throw new Error('ref ' + ref + ' belongs to an expired snapshot; call android_observe');
-      if (!old.enabled) throw new Error(ref + ' is disabled: ' + formatElement(old));
-      const fresh = await this.snapshot(serial, { force: true, signal });
-      const found = refindElement(fresh, old);
-      if (!found) throw new Error('ref ' + ref + ' (' + formatElement(old).slice(ref.length + 1) + ') no longer exists after the screen changed; call android_observe');
-      return { element: found, snapshot: fresh, ref: found.ref, remapped: found.ref !== ref };
+      throw new Error('ref ' + ref + ' belongs to an expired snapshot; call android_observe');
+    }
+    // Fast path: resolve text/id from the last snapshot even when it is marked stale.
+    // Inside a batch this avoids a ~2.5s uiautomator dump per step; a fresh dump is only
+    // forced when the cached snapshot has no unique match (or none exists yet).
+    if (current) {
+      try {
+        const el = resolveElement(current, locator);
+        if (!el.enabled) throw new Error(el.ref + ' is disabled: ' + formatElement(el));
+        return { element: el, snapshot: current, ref: el.ref };
+      } catch (e) {
+        if (!current.stale) throw new Error(String(e && e.message || e));
+      }
     }
     const fresh = await this.snapshot(serial, { force: true, signal });
     try {
       const el = resolveElement(fresh, locator);
+      if (!el.enabled) throw new Error(el.ref + ' is disabled: ' + formatElement(el));
       return { element: el, snapshot: fresh, ref: el.ref };
     } catch (e) {
       throw new Error(String(e && e.message || e));
     }
   }
-
   async tap(serial, target, signal, opts = {}) {
     let x; let y; let el; let ref;
     if (Number.isFinite(target.x) && Number.isFinite(target.y)) {
@@ -681,6 +719,264 @@ export class AndroidHub {
       await this.motionCue(serial, 'click', { ...p, label: el ? String(el.label || '').slice(0, 24) : '' }, 0, {});
     }
     return { x, y, element: el, ref };
+  }
+
+
+  /** Resolve x+y or ref/text/id to a physical-pixel point. */
+  async resolvePoint(serial, target = {}, signal) {
+    if (Number.isFinite(Number(target.x)) && Number.isFinite(Number(target.y)) && target.x !== undefined && target.y !== undefined) {
+      return { x: Math.round(Number(target.x)), y: Math.round(Number(target.y)) };
+    }
+    const loc = {};
+    if (target.ref !== undefined && target.ref !== null && target.ref !== '') loc.ref = target.ref;
+    else if (target.text !== undefined) loc.text = target.text;
+    else if (target.id !== undefined) loc.id = target.id;
+    else throw new Error('target needs x+y or ref/text/id');
+    const resolved = await this.resolveLocator(serial, loc, signal);
+    const el = resolved.element;
+    if (!el.enabled) throw new Error(resolved.ref + ' is disabled');
+    return { x: Math.round((el.bounds[0] + el.bounds[2]) / 2), y: Math.round((el.bounds[1] + el.bounds[3]) / 2), element: el, ref: resolved.ref };
+  }
+
+  async resolveEndPoint(serial, raw = {}, signal) {
+    if (raw.x2 !== undefined && raw.y2 !== undefined && Number.isFinite(Number(raw.x2)) && Number.isFinite(Number(raw.y2))) {
+      return { x: Math.round(Number(raw.x2)), y: Math.round(Number(raw.y2)) };
+    }
+    const loc = {};
+    if (raw.toRef !== undefined && raw.toRef !== null && raw.toRef !== '') loc.ref = raw.toRef;
+    else if (raw.toText !== undefined) loc.text = raw.toText;
+    else if (raw.toId !== undefined) loc.id = raw.toId;
+    if (loc.ref === undefined && loc.text === undefined && loc.id === undefined) throw new Error('end point needs x2+y2, or toRef / toText / toId');
+    return this.resolvePoint(serial, loc, signal);
+  }
+
+  async gestureSession(serial, signal) {
+    let session = this.sessions.get(serial);
+    if (!session || !session.running) session = await this.mirror(serial, signal);
+    return session;
+  }
+
+  /** Convert physical-pixel points to the scrcpy stream coordinate space. */
+  async toStreamPoints(serial, session, points) {
+    const facts = await this.deviceFacts(serial);
+    const dw = facts.naturalWidth || 1080; const dh = facts.naturalHeight || 1920;
+    const meta = session.meta || {};
+    const sw = meta.streamWidth || this.sessions.get(serial)?.meta?.streamWidth || 488;
+    const sh = meta.streamHeight || this.sessions.get(serial)?.meta?.streamHeight || 1080;
+    return points.map(([x, y]) => [
+      Math.max(0, Math.min(sw - 1, Math.round(Number(x) * sw / dw))),
+      Math.max(0, Math.min(sh - 1, Math.round(Number(y) * sh / dh))),
+    ]);
+  }
+
+  /** Long press via a zero-distance swipe (works without starting a mirror session). */
+  async longPress(serial, target = {}, opts = {}, signal, motionOpts = {}) {
+    const p = await this.resolvePoint(serial, target, signal);
+    const durationMs = Math.round(clampNum(opts.durationMs ?? opts.holdMs, 200, 5000, 650));
+    const label = p.element ? String(p.element.label || '').slice(0, 24) : '';
+    if (motionOpts.motion) {
+      const norm = await this.normalizePoint(serial, p.x, p.y);
+      await this.motionCursor(serial, p.x, p.y, { token: motionOpts.token, signal, baseMs: 160 });
+      if (this.hasMotionViewer(serial)) {
+        this.emit({ type: 'action', serial, action: { kind: 'longpress', x: norm.x, y: norm.y, durationMs, label } });
+        await this.waitGate(serial, motionOpts.token, signal);
+      }
+    }
+    const r = await adbShell(this.bin, serial, 'input swipe ' + p.x + ' ' + p.y + ' ' + p.x + ' ' + p.y + ' ' + durationMs, { timeoutMs: 15000, signal });
+    if (r.code !== 0) throw new Error('long press failed: ' + (r.stderr || r.stdout || '').trim().slice(0, 200));
+    this.markStale(serial);
+    if (motionOpts.motion) {
+      const norm = await this.normalizePoint(serial, p.x, p.y);
+      await this.motionCue(serial, 'click', { ...norm, label }, 0, {});
+    }
+    return { x: p.x, y: p.y, durationMs, element: p.element, ref: p.ref };
+  }
+
+  async doubleTap(serial, target = {}, opts = {}, signal, motionOpts = {}) {
+    const p = await this.resolvePoint(serial, target, signal);
+    const intervalMs = Math.round(clampNum(opts.intervalMs, 40, 800, 120));
+    if (motionOpts.motion) await this.motionCursor(serial, p.x, p.y, { token: motionOpts.token, signal, baseMs: 140 });
+    for (let i = 0; i < 2; i++) {
+      const r = await adbShell(this.bin, serial, 'input tap ' + p.x + ' ' + p.y, { timeoutMs: 8000, signal });
+      if (r.code !== 0) throw new Error('input tap failed: ' + (r.stderr || r.stdout || '').trim().slice(0, 200));
+      if (i === 0) await sleep(intervalMs);
+    }
+    this.markStale(serial);
+    if (motionOpts.motion) {
+      const norm = await this.normalizePoint(serial, p.x, p.y);
+      const label = p.element ? String(p.element.label || '').slice(0, 24) : '';
+      await this.motionCue(serial, 'click', { ...norm, label }, 0, {});
+      await sleep(intervalMs);
+      await this.motionCue(serial, 'click', { ...norm, label }, 0, {});
+    }
+    return { x: p.x, y: p.y, intervalMs, element: p.element, ref: p.ref };
+  }
+
+  /** Press-and-hold at the start point, drag to the end point, release (drag & drop). */
+  async drag(serial, raw = {}, signal, motionOpts = {}) {
+    const start = await this.resolvePoint(serial, { ref: raw.ref, text: raw.text, id: raw.id, x: raw.x, y: raw.y }, signal);
+    const end = await this.resolveEndPoint(serial, raw, signal);
+    const holdMs = Math.round(clampNum(raw.holdMs, 0, 4000, 500));
+    const durationMs = Math.round(clampNum(raw.durationMs, 60, 4000, 450));
+    const session = await this.gestureSession(serial, signal);
+    const line = await this.toStreamPoints(serial, session, [[start.x, start.y], [end.x, end.y]]);
+    if (motionOpts.motion) {
+      const a = await this.motionCursor(serial, start.x, start.y, { token: motionOpts.token, signal, baseMs: 160 });
+      if (this.hasMotionViewer(serial)) {
+        const b = await this.normalizePoint(serial, end.x, end.y);
+        this.emit({ type: 'action', serial, action: { kind: 'swipe', x1: a.x, y1: a.y, x2: b.x, y2: b.y, durationMs: holdMs + durationMs, direction: 'drag' } });
+        await this.waitGate(serial, motionOpts.token, signal);
+      }
+      this.cursors.set(serial, await this.normalizePoint(serial, end.x, end.y));
+    }
+    await session.injectGesture([{ points: line }], { holdMs, durationMs });
+    session.touchViewer();
+    await sleep(40);
+    this.markStale(serial);
+    return { x1: start.x, y1: start.y, x2: end.x, y2: end.y, holdMs, durationMs, element: start.element, ref: start.ref };
+  }
+
+  async pathGesture(serial, raw = {}, signal, motionOpts = {}) {
+    const pts = normalizePointsList(raw.points, 'path.points', 2);
+    const durationMs = Math.round(clampNum(raw.durationMs, 30, 4500, 350));
+    const holdMs = Math.round(clampNum(raw.holdMs, 0, 4500, 0));
+    return this.runPathGesture(serial, [pts], { durationMs, holdMs }, signal, motionOpts);
+  }
+
+  async multiGesture(serial, raw = {}, signal, motionOpts = {}) {
+    if (!Array.isArray(raw.paths) || raw.paths.length === 0) throw new Error('gesture needs paths: [[[x, y], ...], ...] (1-5 fingers)');
+    if (raw.paths.length > 5) throw new Error('gesture supports at most 5 fingers');
+    const paths = raw.paths.map((p, i) => normalizePointsList(p, 'paths[' + i + ']', 1));
+    const durationMs = Math.round(clampNum(raw.durationMs, 0, 4500, 350));
+    const holdMs = Math.round(clampNum(raw.holdMs, 0, 4500, 0));
+    return this.runPathGesture(serial, paths, { durationMs, holdMs }, signal, motionOpts);
+  }
+
+  async runPathGesture(serial, paths, opts, signal, motionOpts = {}) {
+    const session = await this.gestureSession(serial, signal);
+    const streamPaths = [];
+    for (const p of paths) streamPaths.push({ points: await this.toStreamPoints(serial, session, p) });
+    const first = paths[0][0]; const last = paths[0][paths[0].length - 1];
+    if (motionOpts.motion) {
+      await this.motionCursor(serial, first[0], first[1], { token: motionOpts.token, signal, baseMs: 160 });
+      if (this.hasMotionViewer(serial)) {
+        const normPaths = [];
+        for (const p of paths) { const arr = []; for (const q of p) { const n = await this.normalizePoint(serial, q[0], q[1]); arr.push([n.x, n.y]); } normPaths.push(arr); }
+        this.emit({ type: 'action', serial, action: { kind: 'gesture', paths: normPaths, durationMs: opts.durationMs + opts.holdMs, fingers: paths.length } });
+        await this.waitGate(serial, motionOpts.token, signal);
+      }
+      this.cursors.set(serial, await this.normalizePoint(serial, last[0], last[1]));
+    }
+    await session.injectGesture(streamPaths, { durationMs: opts.durationMs, holdMs: opts.holdMs });
+    session.touchViewer();
+    await sleep(40);
+    this.markStale(serial);
+    return { fingers: paths.length, points: paths.reduce((n, p) => n + p.length, 0), durationMs: opts.durationMs, holdMs: opts.holdMs };
+  }
+
+  /** Simultaneous multi-finger taps at one point. */
+  async multiTap(serial, raw = {}, signal, motionOpts = {}) {
+    const n = Math.round(clampNum(raw.fingers, 2, 5, 2));
+    const holdMs = Math.round(clampNum(raw.holdMs, 20, 2000, 70));
+    const p = await this.resolvePoint(serial, raw, signal);
+    const session = await this.gestureSession(serial, signal);
+    const sp = (await this.toStreamPoints(serial, session, [[p.x, p.y]]))[0];
+    if (motionOpts.motion) await this.motionCursor(serial, p.x, p.y, { token: motionOpts.token, signal, baseMs: 140 });
+    await session.injectGesture(Array.from({ length: n }, () => ({ points: [sp] })), { holdMs, durationMs: 0 });
+    session.touchViewer();
+    await sleep(40);
+    this.markStale(serial);
+    if (motionOpts.motion) {
+      const norm = await this.normalizePoint(serial, p.x, p.y);
+      await this.motionCue(serial, 'click', { ...norm, label: n + ' fingers' }, 0, {});
+    }
+    return { x: p.x, y: p.y, fingers: n, holdMs, element: p.element, ref: p.ref };
+  }
+
+  /** Parallel multi-finger swipe (e.g. 3-finger swipe for screenshots). */
+  async multiSwipe(serial, raw = {}, signal, motionOpts = {}) {
+    const fingers = Math.round(clampNum(raw.fingers, 2, 5, 2));
+    let x1; let y1; let x2; let y2;
+    if (raw.x1 !== undefined && raw.y1 !== undefined && raw.x2 !== undefined && raw.y2 !== undefined && Number.isFinite(Number(raw.x1)) && Number.isFinite(Number(raw.y1)) && Number.isFinite(Number(raw.x2)) && Number.isFinite(Number(raw.y2))) {
+      x1 = Math.round(Number(raw.x1)); y1 = Math.round(Number(raw.y1)); x2 = Math.round(Number(raw.x2)); y2 = Math.round(Number(raw.y2));
+    } else {
+      const snap = await this.snapshot(serial, { force: true, signal });
+      const w = snap.display.width || 1080; const h = snap.display.height || 1920;
+      const dir = String(raw.direction || 'down').toLowerCase();
+      const amount = clampNum(raw.amount, 0.1, 0.9, 0.45);
+      const dx = Math.round(w * amount); const dy = Math.round(h * amount);
+      const cx = Math.round(w / 2); const cy = Math.round(h / 2);
+      if (dir === 'down') { x1 = cx; y1 = cy + Math.round(dy / 2); x2 = cx; y2 = cy - Math.round(dy / 2); }
+      else if (dir === 'up') { x1 = cx; y1 = cy - Math.round(dy / 2); x2 = cx; y2 = cy + Math.round(dy / 2); }
+      else if (dir === 'right') { x1 = cx + Math.round(dx / 2); y1 = cy; x2 = cx - Math.round(dx / 2); y2 = cy; }
+      else if (dir === 'left') { x1 = cx - Math.round(dx / 2); y1 = cy; x2 = cx + Math.round(dx / 2); y2 = cy; }
+      else throw new Error('multiSwipe direction must be up/down/left/right');
+    }
+    const dx = x2 - x1; const dy = y2 - y1; const len = Math.hypot(dx, dy);
+    if (len < 1) throw new Error('multiSwipe needs a non-zero distance between start and end');
+    const facts = await this.deviceFacts(serial);
+    const w = facts.naturalWidth || 1080; const h = facts.naturalHeight || 1920;
+    const spread = Number.isFinite(Number(raw.spread)) ? Math.max(0, Number(raw.spread)) : Math.min(w, h) * 0.16;
+    const gap = spread / (fingers - 1);
+    const pxn = -dy / len; const pyn = dx / len;
+    const clampX = (v) => Math.max(0, Math.min(w - 1, v)); const clampY = (v) => Math.max(0, Math.min(h - 1, v));
+    const paths = [];
+    for (let i = 0; i < fingers; i++) {
+      const off = (i - (fingers - 1) / 2) * gap;
+      paths.push([[clampX(x1 + pxn * off), clampY(y1 + pyn * off)], [clampX(x2 + pxn * off), clampY(y2 + pyn * off)]]);
+    }
+    const durationMs = Math.round(clampNum(raw.durationMs, 30, 3000, 320));
+    const holdMs = Math.round(clampNum(raw.holdMs, 0, 2000, 0));
+    const session = await this.gestureSession(serial, signal);
+    const streamPaths = [];
+    for (const p of paths) streamPaths.push({ points: await this.toStreamPoints(serial, session, p) });
+    if (motionOpts.motion) {
+      const a = await this.motionCursor(serial, x1, y1, { token: motionOpts.token, signal, baseMs: 170 });
+      if (this.hasMotionViewer(serial)) {
+        const b = await this.normalizePoint(serial, x2, y2);
+        this.emit({ type: 'action', serial, action: { kind: 'swipe', x1: a.x, y1: a.y, x2: b.x, y2: b.y, durationMs, direction: String(raw.direction || ''), fingers } });
+        await this.waitGate(serial, motionOpts.token, signal);
+      }
+      this.cursors.set(serial, await this.normalizePoint(serial, x2, y2));
+    }
+    await session.injectGesture(streamPaths, { durationMs, holdMs });
+    session.touchViewer();
+    await sleep(40);
+    this.markStale(serial);
+    return { x1, y1, x2, y2, fingers, durationMs };
+  }
+
+  /** Two-finger rotation gesture around a center; positive angle = clockwise. */
+  async rotate(serial, raw = {}, signal, motionOpts = {}) {
+    const angle = Number(raw.angle ?? raw.degrees ?? 90);
+    if (!Number.isFinite(angle) || Math.abs(angle) < 1) throw new Error('rotate needs a non-zero angle in degrees (positive = clockwise)');
+    const signed = clampNum(angle, -720, 720, 90);
+    const facts = await this.deviceFacts(serial);
+    const dw = facts.naturalWidth || 1080; const dh = facts.naturalHeight || 1920;
+    const cx = Math.round(clampNum(raw.x, 0, dw - 1, dw / 2));
+    const cy = Math.round(clampNum(raw.y, 0, dh - 1, dh / 2));
+    const radius = Math.round(clampNum(raw.radius, 20, Math.min(dw, dh) * 0.45, Math.min(dw, dh) * 0.18));
+    const durationMs = Math.round(clampNum(raw.durationMs, 80, 4500, 500));
+    const holdMs = Math.round(clampNum(raw.holdMs, 0, 2000, 60));
+    const rad = signed * Math.PI / 180;
+    const segs = 16;
+    const finger = (startAngle) => { const pts = []; for (let i = 0; i <= segs; i++) { const a = startAngle + rad * (i / segs); pts.push([Math.max(0, Math.min(dw - 1, Math.round(cx + Math.cos(a) * radius))), Math.max(0, Math.min(dh - 1, Math.round(cy + Math.sin(a) * radius)))]); } return pts; };
+    const paths = [finger(Math.PI), finger(0)];
+    const session = await this.gestureSession(serial, signal);
+    const streamPaths = [];
+    for (const p of paths) streamPaths.push({ points: await this.toStreamPoints(serial, session, p) });
+    if (motionOpts.motion) {
+      await this.motionCursor(serial, cx, cy, { token: motionOpts.token, signal, baseMs: 180, mode: 'zoom' });
+      if (this.hasMotionViewer(serial)) {
+        this.emit({ type: 'action', serial, action: { kind: 'rotate', angle: signed, durationMs } });
+        await this.waitGate(serial, motionOpts.token, signal);
+      }
+    }
+    await session.injectGesture(streamPaths, { durationMs, holdMs });
+    session.touchViewer();
+    await sleep(40);
+    this.markStale(serial);
+    return { x: cx, y: cy, angle: signed, radius, durationMs };
   }
 
   async key(serial, name, signal, opts = {}) {
@@ -906,6 +1202,7 @@ export class AndroidHub {
     const textNeedle = condition.text !== undefined ? String(condition.text).toLowerCase() : undefined;
     const idNeedle = condition.id !== undefined ? String(condition.id).toLowerCase().replace(/^.*:id\//, '') : undefined;
     let lastSnapshot;
+    let firstSnapshotPoll = true;
     for (;;) {
       if (gate) await this.waitGate(serial, gate, signal);
       if (condition.app || condition.activity) {
@@ -918,6 +1215,7 @@ export class AndroidHub {
         if (gate) await this.gateSleep(serial, gate, 200, signal); else await sleep(200);
         continue;
       }
+      if (firstSnapshotPoll) { firstSnapshotPoll = false; await sleep(120); if (signal?.aborted) throw controlError('CTRL_ABORTED', 'aborted'); }
       const snap = await this.snapshot(serial, { force: true, signal });
       lastSnapshot = snap;
       let present;
@@ -933,6 +1231,15 @@ export class AndroidHub {
   describeStep(raw, op) {
     const clip = (v, n) => { const s = String(v ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
     if (op === 'tap') return '点击 ' + clip(raw.text || raw.id || raw.ref || (raw.x !== undefined ? raw.x + ',' + raw.y : '目标'), 24);
+    if (op === 'longpress') return '长按 ' + clip(raw.text || raw.id || raw.ref || (raw.x !== undefined ? raw.x + ',' + raw.y : '目标'), 22) + (raw.durationMs ? ' ' + raw.durationMs + 'ms' : '');
+    if (op === 'doubletap') return '双击 ' + clip(raw.text || raw.id || raw.ref || (raw.x !== undefined ? raw.x + ',' + raw.y : '目标'), 22);
+    if (op === 'drag') return '拖拽 ' + clip(raw.ref || raw.text || raw.id || (raw.x !== undefined ? raw.x + ',' + raw.y : '目标'), 18) + ' → ' + clip(raw.toRef || raw.toText || raw.toId || (raw.x2 !== undefined ? raw.x2 + ',' + raw.y2 : '终点'), 18);
+    if (op === 'path') return '路径手势 ' + (Array.isArray(raw.points) ? raw.points.length : 0) + ' 点';
+    if (op === 'gesture') return '多指手势 ' + (Array.isArray(raw.paths) ? raw.paths.length : 0) + ' 指';
+    if (op === 'rotate') return '旋转 ' + (raw.angle ?? raw.degrees ?? 90) + '°';
+    if (op === 'multitap') return (raw.fingers || 2) + ' 指点击';
+    if (op === 'multiswipe') return (raw.fingers || 2) + ' 指滑动 ' + (raw.direction || '手势');
+    if (op === 'fling') return '快滑 ' + (raw.direction || '手势');
     if (op === 'text' || op === 'type') return '输入 "' + clip(raw.text ?? raw.value ?? '', 18) + '"';
     if (op === 'key') return '按键 ' + clip(raw.key ?? raw.name ?? '', 18);
     if (op === 'swipe' || op === 'scroll') return '滑动 ' + (raw.direction || '手势');
@@ -959,7 +1266,13 @@ export class AndroidHub {
     try {
       for (let i = 0; i < total; i++) {
         const raw = steps[i] && typeof steps[i] === 'object' ? steps[i] : {};
-        const op = String(raw.op || raw.type || '').toLowerCase();
+        const rawOp = String(raw.op || raw.type || '').toLowerCase();
+        const op = ({
+          long_press: 'longpress', longclick: 'longpress', long_click: 'longpress',
+          double_tap: 'doubletap', doubleclick: 'doubletap',
+          multi_swipe: 'multiswipe', multiswipe: 'multiswipe', multi_tap: 'multitap', multitap: 'multitap',
+          type: 'text', zoom: 'pinch', waitfor: 'wait',
+        })[rawOp] || rawOp;
         const t0 = Date.now();
         let note = '';
         const label = this.describeStep(raw, op);
@@ -972,6 +1285,12 @@ export class AndroidHub {
           if (op === 'tap') {
             const r = await this.tap(serial, { ref: raw.ref, text: raw.text, id: raw.id, x: raw.x, y: raw.y }, signal, motion);
             note = r.element ? 'ref ' + r.ref + ' "' + (r.element.label || '').slice(0, 40) + '" @' + r.x + ',' + r.y : '@' + r.x + ',' + r.y;
+          } else if (op === 'longpress') {
+            const r = await this.longPress(serial, { ref: raw.ref, text: raw.text, id: raw.id, x: raw.x, y: raw.y }, { durationMs: raw.durationMs ?? raw.holdMs }, signal, motion);
+            note = '@' + r.x + ',' + r.y + ' ' + r.durationMs + 'ms' + (r.ref ? ' ref ' + r.ref : '');
+          } else if (op === 'doubletap') {
+            const r = await this.doubleTap(serial, { ref: raw.ref, text: raw.text, id: raw.id, x: raw.x, y: raw.y }, { intervalMs: raw.intervalMs }, signal, motion);
+            note = '@' + r.x + ',' + r.y + ' gap ' + r.intervalMs + 'ms' + (r.ref ? ' ref ' + r.ref : '');
           } else if (op === 'text' || op === 'type') {
             const r = await this.typeText(serial, { ref: raw.ref, text: raw.text ?? raw.value ?? '', enter: raw.enter === true, replace: raw.replace === true }, signal, motion);
             note = (raw.ref ? 'ref ' + raw.ref + ' ' : '') + r.typed + ' chars' + (raw.enter ? ' +Enter' : '');
@@ -979,13 +1298,39 @@ export class AndroidHub {
             const r = await this.key(serial, raw.key ?? raw.name, signal, motion);
             note = String(r.key);
           } else if (op === 'swipe' || op === 'scroll') {
-            const r = await this.swipe(serial, raw, signal, Object.assign({}, motion, { scroll: op === 'scroll' }));
-            note = r.x1 + ',' + r.y1 + ' → ' + r.x2 + ',' + r.y2;
+            if (Number(raw.fingers) >= 2) {
+              const r = await this.multiSwipe(serial, raw, signal, motion);
+              note = r.fingers + ' fingers ' + r.x1 + ',' + r.y1 + ' → ' + r.x2 + ',' + r.y2;
+            } else {
+              const r = await this.swipe(serial, raw, signal, Object.assign({}, motion, { scroll: op === 'scroll' }));
+              note = r.x1 + ',' + r.y1 + ' → ' + r.x2 + ',' + r.y2;
+            }
+          } else if (op === 'fling') {
+            const r = await this.swipe(serial, Object.assign({}, raw, { durationMs: raw.durationMs ?? 90 }), signal, motion);
+            note = 'fling ' + r.x1 + ',' + r.y1 + ' → ' + r.x2 + ',' + r.y2 + ' ' + r.durationMs + 'ms';
           } else if (op === 'pinch' || op === 'zoom') {
             const dirRaw = String(raw.zoom || raw.direction || 'in').toLowerCase();
             const direction = /out|close|缩小|捏合/.test(dirRaw) ? 'out' : 'in';
             const r = await this.pinch(serial, { direction: direction, x: raw.x, y: raw.y, durationMs: raw.durationMs }, signal, motion);
             note = (direction === 'in' ? 'zoom in' : 'zoom out') + ' @' + r.x + ',' + r.y + ' ' + r.durationMs + 'ms';
+          } else if (op === 'drag') {
+            const r = await this.drag(serial, raw, signal, motion);
+            note = r.x1 + ',' + r.y1 + ' → ' + r.x2 + ',' + r.y2 + ' hold ' + r.holdMs + 'ms move ' + r.durationMs + 'ms';
+          } else if (op === 'path') {
+            const r = await this.pathGesture(serial, raw, signal, motion);
+            note = r.points + ' points ' + r.durationMs + 'ms';
+          } else if (op === 'gesture') {
+            const r = await this.multiGesture(serial, raw, signal, motion);
+            note = r.fingers + ' fingers · ' + r.points + ' points ' + r.durationMs + 'ms';
+          } else if (op === 'rotate') {
+            const r = await this.rotate(serial, raw, signal, motion);
+            note = r.angle + '° @' + r.x + ',' + r.y + ' r=' + r.radius + ' ' + r.durationMs + 'ms';
+          } else if (op === 'multitap') {
+            const r = await this.multiTap(serial, raw, signal, motion);
+            note = r.fingers + ' fingers @' + r.x + ',' + r.y + ' ' + r.holdMs + 'ms';
+          } else if (op === 'multiswipe') {
+            const r = await this.multiSwipe(serial, raw, signal, motion);
+            note = r.fingers + ' fingers ' + r.x1 + ',' + r.y1 + ' → ' + r.x2 + ',' + r.y2 + ' ' + r.durationMs + 'ms';
           } else if (op === 'open') {
             const r = await this.open(serial, { target: raw.target, package: raw.package, activity: raw.activity, url: raw.url, action: raw.action, data: raw.data, waitMs: raw.waitMs }, signal, motion);
             note = r.summary + ' → ' + (r.foreground.component || '?');
@@ -1001,7 +1346,7 @@ export class AndroidHub {
             if (!r.matched) throw new Error((op === 'assert' ? 'assertion failed: ' : 'wait timed out: ') + (raw.gone ? 'still present: ' : 'not found: ') + what + ' after ' + Math.round(r.waitedMs) + 'ms');
             note = (raw.gone ? 'gone ' : '') + what;
           } else {
-            throw new Error('unknown op "' + op + '" (use tap, text, key, swipe, scroll, wait, assert, open, sleep)');
+            throw new Error('unknown op "' + op + '" (use tap, longpress, doubletap, text, key, swipe, scroll, fling, drag, path, pinch, rotate, multitap, multiswipe, gesture, wait, assert, open, sleep)');
           }
           reports.push({ n: i + 1, op, ok: true, ms: Date.now() - t0, note });
           if (this.hasMotionViewer(serial)) this.emit({ type: 'action', serial, action: { kind: 'step', phase: 'end', n: i + 1, total, op, ok: true, ms: Date.now() - t0 } });
@@ -1020,7 +1365,7 @@ export class AndroidHub {
       const elapsedMs = Date.now() - started;
       let snapshot = lastSnapshot;
       if (options.observe !== false) {
-        if (failed && lastSnapshot && !lastSnapshot.stale) snapshot = lastSnapshot;
+        if (lastSnapshot && !lastSnapshot.stale) snapshot = lastSnapshot;
         else {
           try { snapshot = await this.snapshot(serial, { force: true, signal }); }
           catch (e) { if (interrupted) snapshot = lastSnapshot; else throw e; }

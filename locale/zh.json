@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "DSH 超级 Android 操作助手",
-    "description": "原生右侧栏里的 Android 工作台：高帧率 scrcpy 投屏、点选组件一键引用到对话框、省 token 的 AI 观察/批量操作/断言、快捷跳转、无线 ADB、日志与性能检测。",
+    "description": "原生右侧栏里的 Android 工作台：高帧率 scrcpy 投屏、点选组件一键引用到对话框、省 token 的 AI 观察/批量操作/断言、完整手势集、内置批量操作 skill、跨对话 recipe、多会话排队、快捷跳转、无线 ADB、日志与性能检测。",
     "detail": "docs/DETAIL.md"
   }
 }

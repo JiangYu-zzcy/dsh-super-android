@@ -100,8 +100,9 @@
 
 ## 测试与验证摘要（2026-12-27）
 
-- 单元测试：`node --test tests/unit.test.mjs tests/upgrade.test.mjs` → **20 / 20 通过**。
+- 单元测试：`node --test tests/unit.test.mjs tests/upgrade.test.mjs` → **23 / 23 通过**。
 - 端到端对照试验（当前多页面工单版测试台）：同一任务两次均成功；不用插件 18 次模型调用 / 16 次 run_code / 90.5 s / 1,735,216 token，用插件 10 次模型调用 / 8 次 run_code（内部 observe×1 + do×7）/ 60.5 s / 881,264 token；详见 `docs/trials/summary.json`。
+- v0.2.0 新增验证：skill `android-ui-operator` 注册成功；12 步 recipe 34.3 s→12.7 s；手势 4/4 + 7/7；跨会话队列（两个子代理会话）A 等待 4.7 s 后执行；单测 23/23。
 - 真机（小米 23113RKC6C · Android 17 · 1440×3200 · 无线 ADB）：演示测试台批量 10/10 步成功（17.65s）；录制 297 帧 / 24.06s；pinch in 成功；组件拾取与芯片插入成功；暂停恢复 5/5、stop 489ms 内中断返回 partial；性能 5s / 5 样本落盘；重载后自动恢复投屏与动画；中文输入成功。
 - 完整测试矩阵、问题修复与安装教程见仓库根目录 `README.md` 的「测试结果」「安装教程」章节。
 
@@ -131,6 +132,14 @@
 - 产物：`docs/trials/no-plugin.md`、`docs/trials/with-plugin.md`（逐次工具调用参数与最终回答，已脱敏设备序列号/adb 路径）、`docs/trials/no-plugin.json`、`docs/trials/with-plugin.json`、`docs/trials/summary.json`、`docs/trials/*-prompt.txt`；录屏 `docs/media/trial-no-plugin.gif`、`docs/media/trial-with-plugin.gif`；对比图 `docs/media/trial-compare.png`。
 - 局限：单设备单次测量；token 是会话日志 usage 求和（含缓存读取），不是计费金额；两次试验均为无人值守子代理会话；耗时取日志首末事件差（wall time 83.7 s / 57.4 s）。
 
+## 批量操作优化、手势、recipe 与跨会话队列（v0.2.0）
+
+- **内置 skill**：`index.js` 在 apply 时调用 `registerSkill`，通过 `ctx.inject(['skills'], ...)` 向 DSH 技能服务 `register({ name:'android-ui-operator', source:'bundled', provider:'dsh-super-android', invocation:{modelInvocable:true,userInvocable:true}, path, resourceBase })`；内容在 `skills/android-ui-operator/SKILL.md`。新会话技能目录自动出现，`skill` 工具可加载。
+- **批内快照复用**：`AndroidHub.resolveLocator` 对 ref 与 text/id 优先从最近快照（含批次内 stale 快照）解析；只有缓存无唯一匹配、或快照本身是 fresh 时出错才强制 `uiautomator dump`。`runSteps` 末尾若已有新鲜 `lastSnapshot`（来自 wait/assert）则直接复用；`waitFor` 首次抓屏前等待 120 ms 让 UI 落定。效果：12 步 recipe 真机 34.3 s → 12.7 s（-63%），tap 单步 2.6–3.5 s → 0.3–0.4 s。
+- **手势**：`src/scrcpy.js` 新增 `injectGesture(fingers, { holdMs, durationMs })`，按 `ACTION_DOWN` → 多帧 `ACTION_MOVE` 插值 → `ACTION_UP` 注入 1–5 指轨迹；`src/hub.js` 新增 `longPress`（adb 零距离 swipe）、`doubleTap`、`drag`、`pathGesture`、`multiGesture`、`rotate`、`multiTap`、`multiSwipe`，`runSteps` / `describeStep` / `STEP_ITEMS` 同步支持。单指基础手势走 adb；拖拽/路径/多指/旋转走 scrcpy 控制通道（按需 `mirror()`）。
+- **recipe**：`src/recipes.js` 的 `RecipeStore` 持久化到 `~/.dsh/dsh-super-android/recipes.json`，`renderRecipeSteps` 递归替换 `{{var}}` 占位符并报告缺失变量；新工具 `android_recipe` 提供 list/get/save/delete/run（run 复用 `runSteps` + 队列）。
+- **跨会话 FIFO 队列**：`src/queue.js` 的 `DeviceQueue` 在 `~/.dsh/dsh-super-android/queues/<device-hash>/` 为每次设备操作创建按时间排序的 ticket 文件，最小 ticket 才可执行；1.5 s 更新 mtime 心跳，8 s 无心跳视为过期清理。`hub.serialized` 委托给它，`tools.js` 的 observe/do/open/logcat/dev/perf:start/recipe:run 都在队列里；`queueInfo` 进入控制状态并显示在面板与 `android_device` 列表，等待输出带 `排队等待 x.x s（前面还有 n 个操作）`。
+- **实测**：longpress/doubletap/fling/scroll 4/4；drag/path/pinch/rotate/multitap/multiswipe/gesture 7/7；recipe 12/12；两个子代理会话同时调用 `android_do`（各 5×1000ms），B 于 +0ms 开始 5.36 s 完成，A +601ms 开始、排队 4.7 s 后执行 5.04 s，输出显示排队提示；单测 23/23。
 ## 基准测试（可复现）
 
 `scripts/bench.mjs` 在真机上直接调用 Host 代码测量，结果写到 `docs/benchmarks.json`，图表见 `docs/media/bench-tokens.png`、`docs/media/bench-speed.png`。token 口径使用 DSH 内置 `@deepseek-ai/dsh-token-meter` 的固定估算（4 字符 ≈ 1 token + 每文本块 4），不是模型账单计数。
@@ -157,7 +166,7 @@ dsh plugin --profile desktop add "<克隆下来的 dsh-super-android 目录>"
 也可以直接安装 GitHub Release 的 tarball：
 
 ```sh
-dsh plugin --profile desktop add "https://github.com/JiangYu-zzcy/dsh-super-android/releases/download/v0.1.0/dsh-super-android-0.1.0.tgz"
+dsh plugin --profile desktop add "https://github.com/JiangYu-zzcy/dsh-super-android/releases/download/v0.2.0/dsh-super-android-0.2.0.tgz"
 ```
 
 （npm 包 `dsh-super-android` 待发布；发布后可直接 `dsh plugin --profile desktop add dsh-super-android`。）
