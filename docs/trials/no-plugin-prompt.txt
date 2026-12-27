@@ -1,0 +1,17 @@
+你在一台 Android 真机上完成一个 UI 任务。不要修改代码、不要重装或清空应用数据、不要点“重置数据”；只操作手机 UI。
+
+被测 App：DSH 测试台（包名 com.dsh.testbench），已经在前台并处于初始界面（工单列表，顶部统计应为 待处理 2 / 已完成 1 / 高优先 1）。
+
+【环境与工具】本会话没有安装 Android 操作插件，不要调用 android_* 工具。请使用你可以用的终端/脚本工具（win_bash、run_code 等），自己通过 adb + uiautomator 完成手机 UI 操作：
+- adb：adb
+- 设备序列号：<device-serial>
+- 常用方法：`adb -s <serial> shell uiautomator dump /sdcard/ui.xml` 然后 `adb -s <serial> exec-out cat /sdcard/ui.xml` 读取控件树，解析 text/content-desc/bounds 后用 `adb shell input tap x y`；输入 ASCII 文字用 `adb shell input text 'Weekly%sSync'`（空格写成 %s），输入后可能需要 `input keyevent 4` 收起键盘。
+提示：请自己写脚本/命令实现定位与点击，不要靠猜测坐标。
+
+请按顺序完成：
+1. 点击“新建工单”，填写：标题 Weekly Sync，分类 工作，优先级 高，数量 3（点 + 从 1 调到 3），备注 demo，然后点击“提交工单”。
+2. 在列表里打开“Weekly Sync”的详情，核对标题、分类、优先级、数量、备注，然后点“标记完成”。
+3. 返回列表，点击“已完成”筛选，确认 Weekly Sync 出现在列表中，并读取顶部 待处理 / 已完成 / 高优先 三个数字。
+4. 最终只回复一行结果：
+Weekly Sync | 状态=已完成 | 分类=工作 | 优先级=高 | 数量=3 | 备注=demo | 待处理=2 | 已完成=2 | 高优先=2 | 成功=是
+（如果失败，把 成功=否 并在后面简述原因。）

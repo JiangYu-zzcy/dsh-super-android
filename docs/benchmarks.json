@@ -1,0 +1,115 @@
+{
+  "generatedAt": "2026-12-27T11:04:30.222Z",
+  "device": {
+    "serial": "<device-serial>",
+    "model": "23113RKC6C",
+    "android": "17"
+  },
+  "tokenEstimator": "DSH @deepseek-ai/dsh-token-meter heuristic: ceil(chars/4)+4 per text block",
+  "conditions": "Windows, 无线 ADB，面板同时打开；每组取实际运行值/中位数",
+  "observe": [
+    {
+      "label": "DSH 测试台首页",
+      "rawXmlChars": 22209,
+      "rawXmlBytes": 22489,
+      "rawXmlTokens": 5557,
+      "compactChars": 756,
+      "compactTokens": 193,
+      "compactShownLines": 30
+    },
+    {
+      "label": "DSH 测试台·列表滚动后",
+      "rawXmlChars": 22209,
+      "rawXmlBytes": 22489,
+      "rawXmlTokens": 5557,
+      "compactChars": 758,
+      "compactTokens": 194,
+      "compactShownLines": 30
+    },
+    {
+      "label": "系统设置首页",
+      "rawXmlChars": 35604,
+      "rawXmlBytes": 35768,
+      "rawXmlTokens": 8905,
+      "compactChars": 1021,
+      "compactTokens": 260,
+      "compactShownLines": 30
+    }
+  ],
+  "reference": {
+    "elementLabel": "点我 +1",
+    "fullRefChars": 240,
+    "fullRefTokens": 64,
+    "shortChip": "[安卓组件 android:p1 \"点我 +1\"]",
+    "shortChipChars": 25,
+    "shortChipTokens": 11,
+    "clipboardToken": "android:p1"
+  },
+  "pickLatency": {
+    "coldMs": [
+      2441,
+      2292,
+      2703
+    ],
+    "coldMedianMs": 2441,
+    "coldFast": [
+      false,
+      false,
+      false
+    ],
+    "warmMs": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "warmMedianMs": 0,
+    "warmFast": [
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "batch": {
+    "steps": 8,
+    "serial": {
+      "calls": 8,
+      "elapsedMs": 35557,
+      "snapshotsReturned": 8,
+      "snapshotTextTokens": 1420,
+      "allOk": true,
+      "perCallMs": [
+        2366,
+        82,
+        2403,
+        81,
+        2640,
+        87,
+        2688,
+        86
+      ]
+    },
+    "batch": {
+      "calls": 1,
+      "elapsedMs": 16360,
+      "snapshotsReturned": 1,
+      "snapshotTextTokens": 177,
+      "ok": true,
+      "completed": 8,
+      "total": 8,
+      "perStepMs": [
+        2870,
+        91,
+        2405,
+        80,
+        2640,
+        83,
+        4299,
+        87
+      ]
+    }
+  }
+}

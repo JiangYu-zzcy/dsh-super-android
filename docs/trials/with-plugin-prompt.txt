@@ -1,0 +1,13 @@
+你在一台 Android 真机上完成一个 UI 任务。不要修改代码、不要重装或清空应用数据、不要点“重置数据”；只操作手机 UI。
+
+被测 App：DSH 测试台（包名 com.dsh.testbench），已经在前台并处于初始界面（工单列表，顶部统计应为 待处理 2 / 已完成 1 / 高优先 1）。
+
+【工具约束】必须使用本插件提供的 android_* 工具完成手机操作：android_observe 看屏幕（返回带 ref 的紧凑控件列表），android_do 一次提交多步（tap/text/key/swipe/scroll/wait/assert/open/sleep；tap 可用 ref 或文本），按需使用 android_ref 等。不要用 win_bash、run_code、终端或 adb 直接操作手机 UI；也不要用终端解析 uiautomator XML。
+
+请按顺序完成：
+1. 点击“新建工单”，填写：标题 Weekly Sync，分类 工作，优先级 高，数量 3（点 + 从 1 调到 3），备注 demo，然后点击“提交工单”。
+2. 在列表里打开“Weekly Sync”的详情，核对标题、分类、优先级、数量、备注，然后点“标记完成”。
+3. 返回列表，点击“已完成”筛选，确认 Weekly Sync 出现在列表中，并读取顶部 待处理 / 已完成 / 高优先 三个数字。
+4. 最终只回复一行结果：
+Weekly Sync | 状态=已完成 | 分类=工作 | 优先级=高 | 数量=3 | 备注=demo | 待处理=2 | 已完成=2 | 高优先=2 | 成功=是
+（如果失败，把 成功=否 并在后面简述原因。）

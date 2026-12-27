@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "DSH Super Android Assistant",
+    "description": "An Android workbench inside the native right sidebar: high-frame-rate scrcpy mirroring, click-to-quote component references into the composer, token-efficient AI observe/batch/assert tools, quick jump, wireless ADB, logcat and performance checks.",
+    "detail": "docs/DETAIL.md"
+  }
+}

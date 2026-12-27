@@ -1,0 +1,21 @@
+<!doctype html><html><head><meta charset='utf-8'><style>
+html,body{margin:0;height:100%;background:#0e1318;display:flex;align-items:center;justify-content:center;font-family:ui-sans-serif,system-ui,'PingFang SC',sans-serif;}
+.phone{position:relative;width:300px;height:620px;border-radius:30px;overflow:hidden;background:linear-gradient(160deg,#1d6f5a 0%,#173b56 45%,#101a28 100%);box-shadow:0 24px 60px rgba(0,0,0,.5);}
+.phone::before{content:'';position:absolute;inset:0;background:radial-gradient(70% 45% at 70% 18%,rgba(110,231,183,.35),transparent 70%);}
+.card{position:absolute;left:20px;right:20px;top:120px;padding:14px;border-radius:16px;background:rgba(255,255,255,.92);color:#1e293b;font-size:13px;font-weight:650;box-shadow:0 10px 30px rgba(0,0,0,.2);}
+.card small{display:block;font-weight:500;color:#64748b;margin-top:3px;font-size:11px;}
+.bar{position:absolute;left:20px;right:20px;top:260px;height:46px;border-radius:14px;background:rgba(255,255,255,.82);display:flex;align-items:center;padding:0 14px;color:#334155;font-size:12px;gap:10px;}
+.bar i{width:10px;height:10px;border-radius:50%;background:#2f9e6e;display:inline-block;}
+.pointer{position:absolute;left:0;top:0;width:0;height:0;}.cursor-tip{position:absolute;left:-2px;top:-2px;width:21px;height:21px;display:block;filter:drop-shadow(0 1px 2px rgba(15,23,42,.38));}
+.ripple{position:absolute;left:-21px;top:-21px;width:42px;height:42px;border:2px solid var(--dsw-alias-trajectory-accent,#3b82f6);border-radius:50%;box-sizing:border-box;opacity:.55;transform:scale(.55);}
+.label{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);padding:5px 12px 5px 22px;border-radius:999px;background:rgba(10,15,22,.86);color:#f8fafc;font-size:11px;font-weight:600;line-height:1.5;white-space:nowrap;border:1px solid rgba(255,255,255,.12);box-shadow:0 8px 24px rgba(0,0,0,.32);}
+.label::before{content:'';position:absolute;left:10px;top:50%;width:5px;height:5px;margin-top:-2.5px;border-radius:50%;background:#60a5fa;}
+</style></head><body><div class='phone'>
+<div class='card'>WLAN<small>已连接 · 23113RKC6C</small></div>
+<div class='bar'><i></i> AI 正在操作 · 点击「网络加速」</div>
+<div class='pointer' style='transform:translate3d(178px,190px,0)'>
+<svg width='21' height='21' viewBox='-3 -3 40 40'><defs><linearGradient id='g' x2='85%' y2='100%'><stop stop-color='#2855a1'/><stop offset='.6' stop-color='#3972cb'/><stop offset='1' stop-color='#6096e4'/></linearGradient></defs><path fill='url(#g)' stroke='#f0f6ff' stroke-width='2.8' paint-order='stroke' d='M1.833 4.652Q0 0 4.652 1.833L27.883 10.984Q33 13 27.945 15.167L21.941 17.739Q19 19 17.739 21.941L15.167 27.945Q13 33 10.984 27.883Z'/></svg>
+</div>
+<div class='pointer' style='transform:translate3d(168px,186px,0)'><span class='ripple'></span></div>
+<div class='label'>点击 网络加速</div>
+</div></body></html>
