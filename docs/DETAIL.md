@@ -147,10 +147,18 @@
 
 ## 安装方式
 
-使用 DSH 自带的插件命令一行安装（该命令把参数转发给 profile 目录的 pnpm，并自动初始化 profile / 写入 bundles）：
+使用 DSH 自带的插件命令从 GitHub 仓库目录安装（该命令把参数转发给 profile 目录的 pnpm，并自动初始化 profile / 写入 bundles）：
 
 ```sh
-dsh plugin --profile desktop add "<本仓库绝对路径>"
+git clone https://github.com/JiangYu-zzcy/dsh-super-android.git
+dsh plugin --profile desktop add "<克隆下来的 dsh-super-android 目录>"
 ```
 
-`dsh` 不在 PATH 时使用 DSH 安装目录的 `resources/runtime/cli/bin/dsh.cmd`（Windows）。发布到 npm 后可直接 `dsh plugin --profile desktop add <包名>`。详见 README 的安装章节。
+也可以直接安装 GitHub Release 的 tarball：
+
+```sh
+dsh plugin --profile desktop add "https://github.com/JiangYu-zzcy/dsh-super-android/releases/download/v0.1.0/dsh-super-android-0.1.0.tgz"
+```
+
+（npm 包 `dsh-super-android` 待发布；发布后可直接 `dsh plugin --profile desktop add dsh-super-android`。）
+`dsh` 不在 PATH 时使用 DSH 安装目录的 `resources/runtime/cli/bin/dsh.cmd`（Windows）。详见 README 的安装章节。

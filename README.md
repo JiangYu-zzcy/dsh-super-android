@@ -57,15 +57,23 @@ DSH 自带桌面 Computer Use，没有手机这一侧。直接让模型调 adb /
 
 ## 安装
 
-和其他 DSH 插件一样，用 `dsh plugin` 一条命令装（它会把参数转发给 profile 目录里的 pnpm，并自动把 bundle 写进 profile）：
+和其他 DSH 插件一样，用 `dsh plugin` 从 GitHub 仓库目录安装（它会把参数转发给 profile 目录里的 pnpm，并自动把 bundle 写进 profile）：
 
 ```sh
 git clone https://github.com/JiangYu-zzcy/dsh-super-android.git
 dsh plugin --profile desktop add "<克隆下来的 dsh-super-android 目录>"
 ```
 
+也可以直接安装 GitHub Release 里的 tarball：
+
+```sh
+dsh plugin --profile desktop add "https://github.com/JiangYu-zzcy/dsh-super-android/releases/download/v0.1.0/dsh-super-android-0.1.0.tgz"
+```
+
+（尚未发布到 npm；发布后可直接 `dsh plugin --profile desktop add dsh-super-android`。）
+
 - DSH Desktop 的 `dsh` 命令若不在 PATH：在 DSH 设置里启用命令行工具，或用安装目录下的 `resources\runtime\cli\bin\dsh.cmd` 执行同一条命令。
-- 发布到 npm 后命令可以简化为 `dsh plugin --profile desktop add <包名>`。本地目录安装已在本机实测：首次会初始化 profile，随后 `node_modules/@local/dsh-super-android` 链接到你的目录，重启/重载 DSH 后生效。
+- 首次安装会初始化 profile；从本地目录安装时 `node_modules/dsh-super-android` 链接到仓库目录，重启/重载 DSH 后生效。
 - 需要：DSH `^0.4.0-rc.1`（自带 Node ≥24）、`adb`（Android SDK Platform-Tools，PATH 中或在插件设置里填路径）。
 - 手机：开启开发者选项和 USB 调试（小米系额外打开“USB 调试（安全设置）”），USB 连接并授权，或 Android 11+ 无线调试。`adb devices` 能看到设备即可。
 - 本插件已自带 `assets/scrcpy-server-v3.3.4` 和 `assets/ADBKeyboard.apk`。

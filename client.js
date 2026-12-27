@@ -5,7 +5,7 @@
  * wireless ADB and a settings page.
  */
 window.__ModuleLoader__.load({
-  id: '@local/dsh-super-android',
+  id: 'dsh-super-android',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
 
     const API = '/_dsh/dsh-super-android';
     const KIND = 'super-android';
-    const DEF_ID = '@local/dsh-super-android/tab';
+    const DEF_ID = 'dsh-super-android/tab';
     const NS = 'superAndroid';
     const VERSION = '0.2.0';
 

@@ -1,4 +1,4 @@
 # DSH 超级 Android 操作助手：挂载 Host 插件与浏览器客户端
 - insert:
     - id: dsh-super-android
-      name: '@local/dsh-super-android'
+      name: 'dsh-super-android'

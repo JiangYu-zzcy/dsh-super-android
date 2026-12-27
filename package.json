@@ -1,8 +1,26 @@
 {
-  "name": "@local/dsh-super-android",
+  "name": "dsh-super-android",
   "version": "0.1.0",
-  "private": true,
   "description": "DSH 超级 Android 操作助手：原生右侧栏里的 Android 工作台，高帧率 scrcpy 投屏、组件一键引用、省 token 的 AI 操作与验证、快捷跳转、无线 ADB、日志与性能检测。",
+  "license": "MIT",
+  "author": "JiangYu-zzcy",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JiangYu-zzcy/dsh-super-android.git"
+  },
+  "homepage": "https://github.com/JiangYu-zzcy/dsh-super-android#readme",
+  "bugs": {
+    "url": "https://github.com/JiangYu-zzcy/dsh-super-android/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "android",
+    "adb",
+    "scrcpy",
+    "ui-automation",
+    "deepseek-harness"
+  ],
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -24,12 +42,17 @@
     "README.md",
     "THIRD_PARTY_NOTICES.md"
   ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org"
+  },
   "engines": {
     "dsh": "^0.4.0-rc.1",
     "node": ">=24"
   },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "platform": "web",
       "immediately": true,
